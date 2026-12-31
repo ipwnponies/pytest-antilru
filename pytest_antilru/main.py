@@ -11,6 +11,7 @@ _REAL_LRU_CACHE = functools.lru_cache
 
 CACHED_FUNCTIONS = []
 _recording = False
+_disabled_modules = []
 
 
 def is_module_covered(module: str, disabled_modules) -> bool:
@@ -36,21 +37,20 @@ def pytest_addoption(parser):
 @pytest.hookimpl(tryfirst=True, hookwrapper=True)
 def pytest_load_initial_conftests(early_config, parser, args):  # pylint: disable=unused-argument
     """Monkey patch lru_cache, before any module imports occur."""
-    lru_cache_disabled_modules = early_config.getini('lru_cache_disabled')
+    global _recording, _disabled_modules
+    _disabled_modules = early_config.getini('lru_cache_disabled')
 
     # Reset in case a prior in-process session left wrappers registered.
     CACHED_FUNCTIONS.clear()
 
-    global _recording
     _recording = True
 
     @wraps(_REAL_LRU_CACHE)
     def lru_cache_wrapper(*args, **kwargs):
         """Wrap lru_cache decorator, to track which functions are decorated.
 
-        Reads the _recording module global on every call, rather than closing over its value, so a
-        wrapper object kept alive by a `from functools import lru_cache` binding still obeys the
-        current session's mode instead of the mode in force when it was created.
+        Read both the recording flag and the module allowlist at call time. A module can
+        retain a decorator via `from functools import lru_cache` across pytest sessions.
         """
         result = _REAL_LRU_CACHE(*args, **kwargs)
 
@@ -59,7 +59,7 @@ def pytest_load_initial_conftests(early_config, parser, args):  # pylint: disabl
         # decorating function with no cache_clear, which must still be applied to the user function.
         if hasattr(result, 'cache_clear'):
             if _recording:
-                cache_user_function(result.__wrapped__, result, lru_cache_disabled_modules)
+                cache_user_function(result.__wrapped__, result, _disabled_modules)
             return result
 
         @wraps(result)
@@ -67,7 +67,7 @@ def pytest_load_initial_conftests(early_config, parser, args):  # pylint: disabl
             """Wraps the user function, which is what everyone is actually using. Including us."""
             wrapper = result(user_function)
             if _recording:
-                cache_user_function(user_function, wrapper, lru_cache_disabled_modules)
+                cache_user_function(user_function, wrapper, _disabled_modules)
             return wrapper
 
         return decorating_function

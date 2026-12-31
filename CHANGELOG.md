@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- Decorators saved during an earlier pytest session now use the current session's
+  `lru_cache_disabled` module list when registering new caches.
+
 ## [2.1.0] - 2026-09-24
 
 ### Fixed

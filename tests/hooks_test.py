@@ -2,6 +2,7 @@
 through a real pytest session, since the suite cannot use pytest.Pytester while pytest 3-5 are in
 the matrix (see docs/future-work/2026-09-13-pytester-rewrite.md).
 """
+
 import contextlib
 import functools
 from unittest import mock
@@ -30,7 +31,7 @@ class FakeEarlyConfig:
 @contextlib.contextmanager
 def installed():
     '''Drive a real pytest_load_initial_conftests install and guarantee functools.lru_cache and
-    main._recording are restored to their pre-install values afterward, even if the test body
+    session settings are restored to their pre-install values afterward, even if the test body
     raises. Saving and restoring must happen through plain assignment, not monkeypatch: install
     sets these globals directly (not through monkeypatch), and pytest's monkeypatch fixture undoes
     its own setattr calls in its own teardown, which runs after this generator's finally block has
@@ -38,6 +39,7 @@ def installed():
     '''
     original_lru_cache = functools.lru_cache
     original_recording = main._recording
+    original_modules = main._disabled_modules
     install = main.pytest_load_initial_conftests(FakeEarlyConfig(), FakeParser(), args=[])
     next(install)
     try:
@@ -45,6 +47,7 @@ def installed():
     finally:
         functools.lru_cache = original_lru_cache
         main._recording = original_recording
+        main._disabled_modules = original_modules
 
 
 def test_addoption_registers_lru_cache_disabled_ini():
@@ -82,6 +85,7 @@ def test_second_install_does_not_self_recurse(monkeypatch):
     monkeypatch.setattr(main, 'CACHED_FUNCTIONS', [])
     original_lru_cache = functools.lru_cache
     original_recording = main._recording
+    original_modules = main._disabled_modules
 
     try:
         first_install = main.pytest_load_initial_conftests(FakeEarlyConfig(), FakeParser(), args=[])
@@ -100,6 +104,25 @@ def test_second_install_does_not_self_recurse(monkeypatch):
         # install left behind.
         functools.lru_cache = original_lru_cache
         main._recording = original_recording
+        main._disabled_modules = original_modules
+
+
+def test_saved_decorators_use_current_session_allowlist(monkeypatch):
+    '''A module imported once can reuse a decorator across in-process pytest sessions.'''
+    monkeypatch.setattr(main, 'CACHED_FUNCTIONS', [])
+
+    with mock.patch.object(FakeEarlyConfig, 'getini', return_value=['first']), installed():
+        saved = functools.lru_cache
+        configured = saved(maxsize=4)
+
+    with mock.patch.object(FakeEarlyConfig, 'getini', return_value=['second']), installed():
+        first = mock.Mock(__module__='first')
+        second = mock.Mock(__module__='second')
+        saved(first)
+        configured(first)
+        bare = saved(second)
+        parameterized = configured(second)
+        assert main.CACHED_FUNCTIONS == [bare, parameterized]
 
 
 def test_pass_through_when_not_recording(monkeypatch):
