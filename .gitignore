@@ -9,6 +9,7 @@
 /.venv/
 
 /.coverage
+/.coverage.*
 
 # Secrets
 .env
